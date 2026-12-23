@@ -159,6 +159,6 @@ shape = SubResource("SphereShape3D_vkopi")
 material_override = SubResource("StandardMaterial3D_qvfii")
 script = ExtResource("3_u10mr")
 grow_on = NodePath("../Head")
-part = AABB(-1, 0.02, -1, 2, 2, 2)
+parts = Array[AABB]([AABB(-1, 0.02, -1, 2, 2, 2)])
 length = 0.42
 colliders = Array[NodePath]([NodePath("../Head/Shape")])

@@ -56,6 +56,7 @@ const LOG_SCALE_START := -9.21034037
 
 var rd: RenderingDevice
 var n := 0                         # vertices
+var _own := 0                      # those the network moves, the first ones; the others are only touched
 var error := ""
 var _f := 0
 var _h := 0
@@ -88,6 +89,7 @@ func make(mesh: Dictionary, ee := false) -> String:
 	if rd == null:
 		return _fail("no GPU device: Godot needs a window and the Forward+ or Mobile renderer's driver (not --headless)")
 	n = mesh.positions.size() / 4
+	_own = mesh.get("touched_from", n)
 	_f = _count(mesh, "faces", 4)
 	_h = _count(mesh, "hinges", 4)
 	_e = _count(mesh, "edges", 2)
@@ -145,8 +147,9 @@ func make(mesh: Dictionary, ee := false) -> String:
 	_stride = _blocks(maxi(maxi(_table, n), maxi(_e, 1)))
 	_vt_pairs = clampi(PAIRS_PER_ELEMENT * n, MIN_PAIRS, MAX_PAIRS) if _f > 0 else 1
 	_ee_pairs = clampi(PAIRS_PER_ELEMENT * _e, MIN_PAIRS, MAX_PAIRS) if _ee else 0
-	_contact_buffers("vt", _f, n, _half_extent_limit(mesh.rest_pos, mesh.get("faces"), 4, 3))
-	_contact_buffers("ee", _e if _ee else 0, _e if _ee else 0, _half_extent_limit(mesh.rest_pos, mesh.get("edges"), 2, 2))
+	var sizes: PackedFloat32Array = mesh.positions if mesh.has("touched_from") else mesh.rest_pos
+	_contact_buffers("vt", _f, n, _half_extent_limit(sizes, mesh.get("faces"), 4, 3))
+	_contact_buffers("ee", _e if _ee else 0, _e if _ee else 0, _half_extent_limit(sizes, mesh.get("edges"), 2, 2))
 	_store("vt_pairs", _vt_pairs * 8)
 	_store("ee_pairs", _ee_pairs * 8)
 	_store("block_sums", 2 * _stride * 4)
@@ -297,9 +300,19 @@ func reset(positions_and_mass: PackedFloat32Array, pinned: PackedFloat32Array) -
 
 
 ## Where the pinned vertices go in the next step: 4 floats per vertex, the fourth 1 where the target counts.
-func set_pin_targets(targets: PackedFloat32Array) -> void:
-	_write("pin_targets", targets.to_byte_array())
+func set_pin_targets(targets: PackedByteArray) -> void:
+	_write("pin_targets", targets)
 	_pins = true
+
+
+## Only these triangles (4 numbers each) and edges (2) take part from now on: the mesh's own ones first, then those near it.
+func set_near(faces: PackedInt32Array, edges: PackedInt32Array) -> void:
+	_f = faces.size() / 4
+	_e = edges.size() / 2
+	if _f > 0:
+		_write("faces", faces.to_byte_array())
+	if _e > 0:
+		_write("edges", edges.to_byte_array())
 
 
 ## 12 floats per capsule: one end, radius, other end, 0, velocity, 0. A sphere has both ends in one place.
@@ -445,12 +458,14 @@ func _broadphase() -> void:
 	_take_args()
 
 
-## The network: from the gradient to a step for every vertex.
+## The network: from the gradient to a step for every vertex that is its own. Points that are only touched stay out of it:
+## thousands of them that never move would drown the others in its averages.
 func _network() -> void:
-	var pc := _ints(n, _groups(n), _c)
-	_run("reduce", _groups(n), pc); _wait()
-	_run("encode", _groups(n), pc); _wait()
-	_run("restrict", _groups(n * 32), pc); _wait()
+	var g := _groups(_own)
+	var pc := _ints(_own, g, _c)
+	_run("reduce", g, pc); _wait()
+	_run("encode", g, pc); _wait()
+	_run("restrict", _groups(_own * 32), pc); _wait()
 	_run("coarse1", _c, pc)
 	if _s > 0:
 		_run("super", _s, _ints(_c, _s, 0))
@@ -459,8 +474,8 @@ func _network() -> void:
 		for row in [[1, _c], [2, _s], [3, _s], [4, _c]]:
 			_run("super", row[1], _ints(_c, _s, row[0])); _wait()
 	_run("coarse2", _c, pc); _wait()
-	_run("update", _groups(n), pc); _wait()
-	_run("finish", _groups(n), pc); _wait()
+	_run("update", g, pc); _wait()
+	_run("finish", g, pc); _wait()
 
 
 ## Shortens the moves that would take the cloth through itself; `from` is 1 for the first guess, 3 for the network's step.
@@ -531,11 +546,11 @@ func positions() -> PackedFloat32Array:
 	return read("pos").slice(0, n * 4)
 
 
-## The speed of the fastest point, in metres per second.
+## The speed of the fastest of its own points, in metres per second.
 func fastest() -> float:
 	var v := read("vel")
 	var top := 0.0
-	for i in n:
+	for i in _own:
 		top = maxf(top, v[i * 4] ** 2 + v[i * 4 + 1] ** 2 + v[i * 4 + 2] ** 2)
 	return sqrt(top)
 

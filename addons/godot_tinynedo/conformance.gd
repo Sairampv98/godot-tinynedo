@@ -89,4 +89,4 @@ func _script(s: Solver, pk: Dictionary, frame: int) -> void:
 				for k in 3:
 					to[i * 4 + k] = rest[i * 4 + k] + pk["t.pin_vel"][k] * (frame * dt)
 				to[i * 4 + 3] = 1.0
-		s.set_pin_targets(to)
+		s.set_pin_targets(to.to_byte_array())

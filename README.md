@@ -28,13 +28,23 @@ material with `cull_mode` set to Disabled. Boxes in `held` say which of its poin
 
 **Soft body.** The same node with `kind` set to Soft and a closed mesh. `stiffness` runs from jelly (5,000) to rubber (50,000).
 
-**Hair.** Add a `TinyNedoHair` and point `grow_on` at the mesh it grows from. `part` is a box that limits where.
+**Hair.** Add a `TinyNedoHair` and point `grow_on` at the mesh it grows from. Boxes in `parts` limit where. `comb` lays it
+back from a face.
 
 **Collisions.** List `CollisionShape3D` nodes with a sphere or a capsule in `colliders`, 32 at most. To follow a character, put
-them under `BoneAttachment3D` nodes. `floor_y` is the height of a flat floor.
+them under `BoneAttachment3D` nodes. `floor_y` is the height of a flat floor. `touch` takes whole meshes, also while a skeleton
+or blend shapes move them, and other cloths and soft bodies. Only the part near
+it is solved, but all of it is looked at every frame: tens of thousands of triangles are fine, a landscape is not.
+
+**Skinned meshes.** Cloth on a mesh with a skeleton starts in the pose of the first frame, and its held points follow the
+skeleton. Hair grows from a skinned mesh and follows it.
+
+**Wind.** `gusts` makes `wind` uneven, the same way every time. In a steady wind a flag goes slack.
+`wind_along` is how much it also pulls along the surface: 0.5 for a flag, 0.05 for a sheet that lies loose.
 
 **Rendering a film.** Set `shot_time` on every node in the group `shot_time` once for each frame, after the characters have
-moved. The same frames then give the same picture, however long the computer needs. `settle_s` lets cloth settle first.
+moved. The same frames then give the same picture, however long the computer needs. `settle_s` lets cloth settle first, and
+`start_s` holds a thing in the air until then.
 
 `demo/demo.tscn` has one of each. GitHub's ZIP holds only the plugin; clone the
 repository for the demo.
@@ -56,7 +66,8 @@ which costs time that a faster GPU does not win back.
 Nothing was tested on other GPUs, Linux, macOS or phones, nor with Godot's release export templates.
 
 `selftest.gd` checks physical facts on your computer:
-`godot --path PROJECT --script res://addons/godot_tinynedo/selftest.gd -- sheet` (or `ball`, `hair`, `bone`).
+`godot --path PROJECT --script res://addons/godot_tinynedo/selftest.gd -- sheet` (or `ball`, `drop`,
+`hair`, `comb`, `bone`, `touch`, `skin`, `flag`).
 
 To run tinyNeDO's suite, in a checkout of tinyNeDO at the commit below:
 
@@ -66,10 +77,11 @@ To run tinyNeDO's suite, in a checkout of tinyNeDO at the commit below:
 
 ## Limits
 
-- Cloth, hair and soft bodies do not touch each other, and they do not push what they collide with.
-- Only spheres, capsules and one flat floor.
-- A mesh with a skeleton is taken in its rest pose. Use a separate mesh under a `BoneAttachment3D` for a skirt or a head.
-- A steady wind does not make a flag flutter for long. Change `wind` over time.
+- Contact goes one way. What is in `touch` or `colliders` pushes the node and is not pushed back, also when it is another cloth or
+  a soft body.
+- `touch` works out skeletons and blend shapes in GDScript, every frame. A character of 10,000 points or more is slow: use
+  capsules for it, or a simpler mesh.
+- Blend shapes of the node's own mesh are not used; those of a mesh in `touch` or `grow_on` are.
 - No tearing and no rigid bodies, although tinyNeDO has them.
 
 ## Where it differs from tinyNeDO

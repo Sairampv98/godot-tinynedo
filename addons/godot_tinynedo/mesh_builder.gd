@@ -6,7 +6,7 @@ extends RefCounted
 
 # ---------------------------------------------------------------------------------------------- the three kinds
 
-## A sheet. `density` in kg per square metre, `bend` its stiffness against folding.
+## A sheet. `points` is its shape without any force, `density` in kg per square metre, `bend` its stiffness against folding.
 static func cloth(points: PackedVector3Array, tris: PackedInt32Array, pinned: PackedFloat32Array, density := 0.28, bend := 1.2e-4) -> Dictionary:
 	var n := points.size()
 	var count := tris.size() / 3
@@ -118,7 +118,7 @@ static func solid(points: PackedVector3Array, tets_in: PackedInt32Array, pinned:
 
 
 ## Hair: `nodes` points per strand, one strand after the other in `points`; the first point of each is held.
-static func strands(points: PackedVector3Array, nodes: int, mass_kg := 0.0018, stretch := 42.0, bend := 0.018) -> Dictionary:
+static func strands(points: PackedVector3Array, nodes: int, mass_kg := 0.0018, stretch := 42.0, bend := 0.018, held := {}) -> Dictionary:
 	var n := points.size()
 	var mass := PackedFloat64Array(); mass.resize(n)
 	var pinned := PackedFloat32Array(); pinned.resize(n)
@@ -133,7 +133,7 @@ static func strands(points: PackedVector3Array, nodes: int, mass_kg := 0.0018, s
 		var k := i % nodes
 		var t := k / float(nodes - 1)
 		mass[i] = mass_kg * (1.0 - 0.35 * t)
-		pinned[i] = 1.0 if k == 0 else 0.0
+		pinned[i] = 1.0 if k == 0 or held.has(i) else 0.0
 		cluster[i] = i / nodes * per + k / 4
 		if k > 0:
 			segs.append_array([i - 1, i])
@@ -149,6 +149,84 @@ static func strands(points: PackedVector3Array, nodes: int, mass_kg := 0.0018, s
 	out.merge(_points(points, pinned, mass, 1e-6, 0.0))
 	out.merge(_graphs(near, cluster))
 	return out
+
+
+## Adds something that is touched but not moved by the solver: held points, with triangles that have no stiffness. All of them
+## get the same rest place and a layer of their own, so the solver looks for no contacts of these triangles with each other.
+## Returns the triangles sorted into boxes of `size` metres: [{points, faces, edges}], so that only near ones need be solved.
+static func touched(data: Dictionary, points: PackedVector3Array, tris: PackedInt32Array, size: float) -> Array:
+	var first: int = data.positions.size() / 4
+	if not data.has("touched_from"):
+		data["touched_from"] = first
+		for k in ["faces", "edges"]:
+			data[k] = data.get(k, PackedInt32Array())
+		data["own_faces"] = data.faces.duplicate()
+		data["own_edges"] = data.edges.duplicate()
+		for k in ["face_dm_inv", "face_area"]:
+			data[k] = data.get(k, PackedFloat32Array())
+	for p in points:
+		data.positions.append_array([p.x, p.y, p.z, 1.0])
+		data.rest_pos.append_array([0.0, 0.0, 0.0, 1000.0])
+		data.pinned.append(1.0)
+	var boxes := {}
+	var seen := {}
+	for t in tris.size() / 3:
+		var c := [tris[t * 3], tris[t * 3 + 1], tris[t * 3 + 2]]
+		var key := Vector3i(((points[c[0]] + points[c[1]] + points[c[2]]) / (3.0 * size)).floor())
+		if not boxes.has(key):
+			boxes[key] = {"points": {}, "faces": PackedInt32Array(), "edges": PackedInt32Array()}
+		var box: Dictionary = boxes[key]
+		box.faces.append_array([first + c[0], first + c[1], first + c[2], 0])
+		for k in 3:
+			box.points[first + c[k]] = true
+			var u: int = mini(c[k], c[(k + 1) % 3])
+			var v: int = maxi(c[k], c[(k + 1) % 3])
+			if not seen.has(u * points.size() + v):
+				seen[u * points.size() + v] = true
+				box.edges.append_array([first + u, first + v])
+	for box: Dictionary in boxes.values():
+		box.points = PackedInt32Array(box.points.keys())
+		data.faces.append_array(box.faces)
+		data.edges.append_array(box.edges)
+	data.face_dm_inv.resize(data.faces.size())       # zeros
+	data.face_area.resize(data.faces.size() / 4)
+	return boxes.values()
+
+
+## Cuts triangles with a side longer than `longest` in two until none is left: the solver looks for contacts in cells as large
+## as its largest triangle. Returns the new triangles, and for every new point the two it lies in the middle of.
+static func cut(points: PackedVector3Array, tris: PackedInt32Array, longest: float) -> Dictionary:
+	var at := points.duplicate()
+	var out := PackedInt32Array()
+	var parents := PackedInt32Array()
+	var halves := {}
+	var todo := tris.duplicate()
+	var next := 0
+	while next < todo.size():
+		var a := todo[next]
+		var b := todo[next + 1]
+		var c := todo[next + 2]
+		next += 3
+		var ab := at[a].distance_squared_to(at[b])
+		var bc := at[b].distance_squared_to(at[c])
+		var ca := at[c].distance_squared_to(at[a])
+		var most := maxf(ab, maxf(bc, ca))
+		if most <= longest * longest:
+			out.append_array([a, b, c])
+			continue
+		if bc == most:                       # turned, so that the longest side is a to b
+			var was := a
+			a = b; b = c; c = was
+		elif ca == most:
+			var was := c
+			c = b; b = a; a = was
+		var key := Vector2i(mini(a, b), maxi(a, b))
+		if not halves.has(key):
+			halves[key] = at.size()
+			at.append((at[a] + at[b]) * 0.5)
+			parents.append_array([a, b])
+		todo.append_array([a, halves[key], c, halves[key], b, c])
+	return {"tris": out, "parents": parents}
 
 
 # ---------------------------------------------------------------------------------------------- from Godot's meshes

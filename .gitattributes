@@ -1,0 +1,10 @@
+* text=auto eol=lf
+*.bin binary
+*.png binary
+*.jpg binary
+*.gif binary
+
+# only the plugin is in the download
+/** export-ignore
+/addons !export-ignore
+/addons/** !export-ignore

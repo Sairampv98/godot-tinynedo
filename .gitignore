@@ -1,0 +1,9 @@
+# Godot
+.godot/
+.nomedia
+*.translation
+export_credentials.cfg
+
+# system files
+.DS_Store
+Thumbs.db

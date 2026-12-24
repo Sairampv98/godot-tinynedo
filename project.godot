@@ -7,6 +7,10 @@ config/name="Cloth, Hair and Soft Bodies (tinyNeDO)"
 run/main_scene="res://demo/demo.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 
+[autoload]
+
+SoftBodiesOnGpu="*res://addons/godot_tinynedo/fast/takeover.gd"
+
 [display]
 
 window/size/viewport_width=1280

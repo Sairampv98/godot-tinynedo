@@ -1,8 +1,11 @@
 extends SceneTree
 ## Physical facts the nodes must show, on this computer's GPU. Prints one line of JSON.
-##   godot --path PROJECT --script res://addons/godot_tinynedo/selftest.gd -- sheet|ball|drop|hair|comb|bone|touch|skin|flag
+##   godot --path PROJECT --script res://addons/godot_tinynedo/selftest.gd -- sheet|ball|drop|hair|comb|bone|touch|skin|flag|pull|crowd [plain]
+## plain: with the shaders for a GPU without subgroups.
 
 @warning_ignore_start("integer_division")      # meant: counts and indices
+
+const Solver := preload("solver.gd")
 
 var _here: String = get_script().resource_path.get_base_dir()
 
@@ -12,6 +15,7 @@ func _initialize() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
 	var out := {}
+	Solver.no_subgroups = OS.get_cmdline_user_args().has("plain")
 	match OS.get_cmdline_user_args()[0]:
 		"sheet": out = _sheet(world)
 		"ball": out = _ball(world)
@@ -22,6 +26,8 @@ func _initialize() -> void:
 		"touch": out = _touch(world)
 		"skin": out = await _skin(world)
 		"flag": out = _flag(world)
+		"pull": out = _pull(world)
+		"crowd": out = _crowd(world)
 	print("SELFTEST ", JSON.stringify(out))
 	quit()
 
@@ -128,6 +134,72 @@ func _bone(world: Node3D) -> Dictionary:
 		off = maxf(off, maxf(absf(high.y - 1.5), absf(high.x - 3 - bone.x) - 0.2))
 		fast = maxf(fast, s._solver.fastest())
 	return {"error": s.error, "held_off_m": off, "fastest": fast}
+
+
+## A cloth falls on a ball that is the last of 41 colliders; the solver takes only 32.
+func _crowd(world: Node3D) -> Dictionary:
+	var s = load(_here + "/cloth.gd").new()
+	s.mesh = PlaneMesh.new()
+	s.mesh.size = Vector2(0.8, 0.8)
+	s.mesh.subdivide_width = 15
+	s.mesh.subdivide_depth = 15
+	s.position = Vector3(0, 1, 0)
+	var list: Array[NodePath] = []
+	for i in 41:
+		var ball := _ball_shape(world, 0.25, Vector3(0, 0.6, 0) if i == 40 else Vector3(3.0 + i, 0.6, 0))
+		ball.name = "Crowd%d" % i
+		list.append(NodePath("../" + ball.name))
+	s.colliders = list
+	world.add_child(s)
+	for f in 15:
+		s.shot_time = f / 24.0
+	var gap := INF
+	var high := -INF
+	for p: Vector3 in s.points_now():
+		gap = minf(gap, p.distance_to(Vector3(0, 0.6, 0)) - 0.25)
+		high = maxf(high, p.y)
+	return {"error": s.error, "gap_m": gap, "highest_m": high}
+
+
+## A cloth on a body that is pulled down at 3 g for a third of a second and stops: how high its lower edge gets over the held
+## one, left to gravity and with `pull_limit`.
+func _pull(world: Node3D) -> Dictionary:
+	var out := {"error": ""}
+	for limit: float in [0.0, 4.0]:
+		var on := Node3D.new()
+		on.position = Vector3(0, 6, 0)
+		world.add_child(on)
+		var s = load(_here + "/cloth.gd").new()
+		s.mesh = PlaneMesh.new()
+		s.mesh.orientation = PlaneMesh.FACE_Z
+		s.mesh.size = Vector2(0.4, 0.6)
+		s.mesh.subdivide_width = 9
+		s.mesh.subdivide_depth = 14
+		s.position = Vector3(0, -0.3, 0)
+		s.pull_limit = limit
+		s.held = [AABB(Vector3(-1, 0.29, -1), Vector3(2, 0.1, 2))] as Array[AABB]
+		on.add_child(s)
+		var over := -INF
+		var off := 0.0
+		for f in 21:
+			var t := clampf((f - 4) / 24.0, 0.0, 8.0 / 24.0)
+			on.position.y = 6.0 - 0.5 * 29.4 * t * t
+			s.shot_time = f / 24.0
+			var now: PackedVector3Array = s.points_now()
+			var low := 0.0
+			var high := 0.0
+			var n := 0
+			for i in now.size():
+				if s._data.pinned[i] > 0.5:
+					high += now[i].y
+					off = maxf(off, absf(now[i].y - on.position.y))
+					n += 1
+				else:
+					low += now[i].y
+			over = maxf(over, low / (now.size() - n) - high / n)
+		out["free" if limit == 0.0 else "limited"] = {"middle_over_held_m": over, "held_off_m": off}
+		out.error += s.error
+	return out
 
 
 ## Hair on a ball that looks to +X: how much of it hangs over the face, as it falls and combed back.
